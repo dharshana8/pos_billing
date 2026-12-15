@@ -1,0 +1,8 @@
+/context/
+
+node_modules/
+dist/
+.env*
+!.env.example
+/screenshots/
+/backend/data/
