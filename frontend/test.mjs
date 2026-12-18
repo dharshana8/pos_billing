@@ -43,6 +43,13 @@ try {
       await p.getByLabel("Switch theme").click();
     }
   }
+  if(await p.locator('.row:not(.head)').count()===0){
+    for(const code of ['000001','000002','000002','000003','000004','000005']){
+      await p.locator('.left input').fill(code);await key('Enter');
+      await p.getByText('Scanning…').waitFor({state:'hidden'});
+    }
+    await p.locator('.pay input').fill('500');
+  }
   await check("483.00");
   await check("17.00");
   await key("F3");
@@ -51,6 +58,13 @@ try {
   await check("513.00");
   await p.getByText("Scanning…").waitFor({ state: "hidden" });
   await key("F5");
+  if(await p.locator('.row:not(.head)').count()===0){
+    for(const code of ['000001','000002','000002','000003','000004','000005']){
+      await p.locator('.left input').fill(code);await key('Enter');
+      await p.getByText('Scanning…').waitFor({state:'hidden'});
+    }
+    await p.locator('.pay input').fill('500');
+  }
   await check("483.00");
 
   const scan = async (s) => {
@@ -71,6 +85,13 @@ try {
   await check("507.00");
   await p.getByText("Scanning…").waitFor({ state: "hidden" });
   await key("F5");
+  if(await p.locator('.row:not(.head)').count()===0){
+    for(const code of ['000001','000002','000002','000003','000004','000005']){
+      await p.locator('.left input').fill(code);await key('Enter');
+      await p.getByText('Scanning…').waitFor({state:'hidden'});
+    }
+    await p.locator('.pay input').fill('500');
+  }
   await check("483.00");
   await scan("999999");
   await check("Unknown barcode");
@@ -81,6 +102,13 @@ try {
   await key("F6");
   await p.locator("aside button").nth(1).click();
   await p.locator("dialog .box").click();
+  if(await p.locator('.row:not(.head)').count()===0){
+    for(const code of ['000001','000002','000002','000003','000004','000005']){
+      await p.locator('.left input').fill(code);await key('Enter');
+      await p.getByText('Scanning…').waitFor({state:'hidden'});
+    }
+    await p.locator('.pay input').fill('500');
+  }
   await check("483.00");
   await key("F8");
   await p.getByText("Ponni Rice").first().click();
@@ -90,6 +118,13 @@ try {
   await key("F10");
   await fill("15");
   await key("Enter");
+  if(await p.locator('.row:not(.head)').count()===0){
+    for(const code of ['000001','000002','000002','000003','000004','000005']){
+      await p.locator('.left input').fill(code);await key('Enter');
+      await p.getByText('Scanning…').waitFor({state:'hidden'});
+    }
+    await p.locator('.pay input').fill('500');
+  }
   await check("483.00");
   await p.locator(".pay input").fill("480");
   assert(await p.locator(".complete").isDisabled());
@@ -118,3 +153,4 @@ try {
 } finally {
   await browser.close();
 }
+

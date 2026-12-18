@@ -235,3 +235,9 @@ h1 {
 button {
   transition: none;
 }
+.payment-keys {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 7px;
+  line-height: 1.3;
+}

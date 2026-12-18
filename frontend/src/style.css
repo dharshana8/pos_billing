@@ -569,3 +569,198 @@ aside strong:first-child {
     font-size: 12px;
   }
 }
+
+.price-check-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.price-check-item p {
+  margin: 0;
+}
+.barcode-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.barcode-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.barcode-picks .box {
+  height: auto;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 0.85em;
+  margin-right: 0;
+}
+.barcode-gst-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--sub);
+  border-radius: 8px;
+  font-size: 0.88em;
+}
+.barcode-controls,
+.barcode-formats,
+.barcode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.barcode-controls input {
+  flex: 1;
+  min-width: 150px;
+}
+.barcode-label {
+  background: #ffffff;
+  color: #15241d;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.barcode-label-head,
+.barcode-label-sub {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.86em;
+  gap: 8px;
+}
+.barcode-label-head span {
+  font-weight: 700;
+}
+.barcode-label-head small {
+  text-decoration: line-through;
+  color: #59655e;
+  font-weight: 400;
+}
+.barcode-label-sub {
+  color: #59655e;
+  font-size: 0.78em;
+}
+.barcode-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
+}
+.barcode-error {
+  color: #e43c32;
+  font-size: 0.85em;
+  padding: 8px;
+}
+
+dialog:has(.inventory-modal),
+dialog:has(.barcode-modal),
+dialog:has(.module-modal) {
+  width: min(680px, 92vw);
+  max-width: 92vw;
+}
+.module-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.module-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.stat-card {
+  background: var(--sub);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stat-card small {
+  color: var(--muted);
+  font-size: 0.78em;
+}
+.purchase-form {
+  display: grid;
+  grid-template-columns: 1fr 0.7fr 1.1fr auto;
+  gap: 6px;
+  padding-right: 0;
+}
+.setting-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  font-size: 0.9em;
+}
+.inventory-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.inventory-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 54vh;
+  overflow: auto;
+  gap: 6px;
+}
+.inventory-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sub);
+}
+.inventory-row > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.inventory-row > div:first-child small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82em;
+}
+.inventory-row > span {
+  white-space: nowrap;
+}
+.inventory-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.inventory-actions .box {
+  margin-right: 0;
+  padding: 0 10px;
+  min-height: 32px;
+  height: 32px;
+}
+.stock-low {
+  color: #de8300;
+  font-weight: 600;
+}
+.stock-bad {
+  color: #e43c32;
+  font-weight: 600;
+}

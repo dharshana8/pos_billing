@@ -58,6 +58,28 @@ export function parse(s: string, digits = 2) {
 export function amount({ p, q }: Line, price = p.price) {
   return Math.round((q * price) / (p.loose ? 1000 : 1));
 }
+export function productGst(p: Product, q = p.loose ? 1000 : 1, net?: number) {
+  const gross = net ?? amount({ p, q });
+  const taxable = Math.round((gross * 100) / (100 + p.tax));
+  const gst = gross - taxable;
+  const cgst = Math.floor(gst / 2);
+  return {
+    rate: p.tax,
+    gross,
+    taxable,
+    gst,
+    cgst,
+    sgst: gst - cgst,
+  };
+}
+export type LineTax = {
+  rate: number;
+  net: number;
+  taxable: number;
+  gst: number;
+  cgst: number;
+  sgst: number;
+};
 export function quote(b: Bill) {
   const gross = b.lines.reduce((s, l) => s + amount(l), 0);
   const mrp = b.lines.reduce((s, l) => s + amount(l, l.p.mrp), 0);
@@ -66,6 +88,7 @@ export function quote(b: Bill) {
     allocated = 0,
     taxable = 0;
   const taxes: Record<number, number> = {};
+  const lineTaxes: Record<string, LineTax> = {};
   // Round cumulative proportional discounts to keep every paise accounted for.
   for (const l of b.lines) {
     const value = amount(l);
@@ -76,9 +99,17 @@ export function quote(b: Bill) {
     );
     const net = value - next + allocated;
     allocated = next;
-    const base = Math.round((net * 100) / (100 + l.p.tax));
-    taxable += base;
-    taxes[l.p.tax] = (taxes[l.p.tax] || 0) + net - base;
+    const calc = productGst(l.p, l.q, net);
+    taxable += calc.taxable;
+    taxes[l.p.tax] = (taxes[l.p.tax] || 0) + calc.gst;
+    lineTaxes[l.p.code] = {
+      rate: calc.rate,
+      net,
+      taxable: calc.taxable,
+      gst: calc.gst,
+      cgst: calc.cgst,
+      sgst: calc.sgst,
+    };
   }
   const total = gross - discount,
     gst = total - taxable,
@@ -94,6 +125,7 @@ export function quote(b: Bill) {
     cgst,
     sgst: gst - cgst,
     taxes,
+    lineTaxes,
   };
 }
 export type Receipt = {

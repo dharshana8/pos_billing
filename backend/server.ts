@@ -121,6 +121,60 @@ app.post("/api/sales", async (req, res) => {
   });
   res.json(receipt(saved));
 });
+app.post("/api/inventory", async (req, res) => {
+  const { code, stock } = req.body || {};
+  check(
+    typeof code === "string" &&
+      code.length > 0 &&
+      Number.isInteger(stock) &&
+      stock >= 0 &&
+      stock <= 1000000,
+    "Invalid stock value",
+  );
+  const existing = await db.product.findUnique({ where: { code } });
+  check(!!existing, "Product not found");
+  const updated = await db.product.update({
+    where: { code },
+    data: { stock },
+  });
+  res.json(updated);
+});
+const purchases: {
+  id: number;
+  code: string;
+  name: string;
+  qty: number;
+  supplier: string;
+  date: string;
+}[] = [];
+app.get("/api/purchases", (_, res) => res.json(purchases));
+app.post("/api/purchases", async (req, res) => {
+  const { code, qty, supplier } = req.body || {};
+  check(
+    typeof code === "string" &&
+      code.length > 0 &&
+      Number.isInteger(qty) &&
+      qty > 0 &&
+      qty <= 100000,
+    "Invalid purchase quantity",
+  );
+  const existing = await db.product.findUnique({ where: { code } });
+  check(!!existing, "Product not found");
+  const updated = await db.product.update({
+    where: { code },
+    data: { stock: { increment: qty } },
+  });
+  const entry = {
+    id: purchases.length + 1,
+    code: updated.code,
+    name: updated.name,
+    qty,
+    supplier: String(supplier || "Local Supplier").trim().slice(0, 40) || "Local Supplier",
+    date: new Date().toLocaleString("en-IN"),
+  };
+  purchases.unshift(entry);
+  res.json({ entry, product: updated });
+});
 app.use((err, req, res, next) => {
   if (err instanceof Invalid)
     return res.status(422).json({ error: err.message });

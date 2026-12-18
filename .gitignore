@@ -6,3 +6,5 @@ dist/
 !.env.example
 /screenshots/
 /backend/data/
+
+/backend/data_*/

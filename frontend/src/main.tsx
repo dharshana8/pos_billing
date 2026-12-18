@@ -1,5 +1,13 @@
 import { useLayoutEffect } from "react";
-import { lookup, sale } from "./api";
+import {
+  lookup,
+  sale,
+  updateStock,
+  fetchSales,
+  fetchPurchases,
+  createPurchase,
+  type PurchaseEntry,
+} from "./api";
 import { flushSync } from "react-dom";
 import { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,6 +16,7 @@ import {
   categories,
   service,
   quote,
+  productGst,
   parse,
   amount,
   money,
@@ -16,6 +25,12 @@ import {
   type Product,
   type Receipt,
 } from "./service";
+import {
+  BarcodeSvg,
+  generateEan13,
+  isValidEan13,
+  type BarcodeFormat,
+} from "./barcode";
 import "./style.css";
 const icons = [
   I.ShoppingBasket,
@@ -82,13 +97,11 @@ function Sidebar({ act }: { act: (s: string) => void }) {
         <section key={title}>
           {title.toUpperCase()}
           {items.map((label) => {
-            const Icon = nav[i++],
-              locked = i > 3;
+            const Icon = nav[i++];
             return (
               <button
                 key={label}
-                disabled={locked}
-                title={locked ? "Future module" : label}
+                title={label}
                 onClick={() => act(label)}
               >
                 <Icon />
@@ -189,6 +202,7 @@ function Summary({ bill }: { bill: Bill }) {
   );
 }
 function Preview({ r }: { r: Receipt }) {
+  const q = quote(r.bill);
   return (
     <>
       <b>
@@ -197,22 +211,32 @@ function Preview({ r }: { r: Receipt }) {
       <p>
         {r.bill.customer} · Sample GST · Simulated {r.mode}
       </p>
-      {r.bill.lines.map((l) => (
-        <p key={l.p.code}>
-          {l.p.name} ({l.p.unit}) × {l.q / (l.p.loose ? 1000 : 1)} @ ₹
-          {money(l.p.price)} = ₹{money(amount(l))}
-        </p>
-      ))}
+      {r.bill.lines.map((l) => {
+        const lt = q.lineTaxes[l.p.code];
+        return (
+          <p key={l.p.code}>
+            {l.p.name} ({l.p.unit}) × {l.q / (l.p.loose ? 1000 : 1)} @ ₹
+            {money(l.p.price)} = ₹{money(amount(l))} · GST {l.p.tax}% (₹
+            {money(lt?.gst ?? 0)})
+          </p>
+        );
+      })}
       <Summary bill={r.bill} />
-      {Object.entries(quote(r.bill).taxes).map(([rate, t]) => (
+      {Object.entries(q.taxes).map(([rate, t]) => (
         <p key={rate}>
           Included GST at {rate}% · ₹{money(t)}
         </p>
       ))}
       <p>
-        Received ₹{money(r.paid)} · Change ₹
-        {money(r.paid - quote(r.bill).total)}
+        Received ₹{money(r.paid)} · Change ₹{money(r.paid - q.total)}
       </p>
+      <div className="barcode-wrap">
+        <BarcodeSvg
+          code={`POS-${String(r.id).padStart(6, "0")}`}
+          format="CODE128"
+          height={36}
+        />
+      </div>
       <button className="box" onClick={() => window.print()}>
         Print preview
       </button>
@@ -221,7 +245,7 @@ function Preview({ r }: { r: Receipt }) {
 }
 function App() {
   const [dark, setDark] = useState(localStorage.theme === "dark");
-  const [bill, setBill] = useState<Bill>(service.sample),
+  const [bill, setBill] = useState<Bill>(empty),
     [history, save] = useState<Bill[]>([]);
   const [query, search] = useState(""),
     [group, filter] = useState(""),
@@ -230,8 +254,26 @@ function App() {
     [value, enter] = useState(""),
     [product, pick] = useState<Product>(),
     [edit, setEdit] = useState(false);
+  const [barcodeCode, setBarcodeCode] = useState("000001"),
+    [barcodeFormat, setBarcodeFormat] = useState<BarcodeFormat>("auto"),
+    [barcodeProduct, setBarcodeProduct] = useState<Product | undefined>(
+      service.sample.lines[0].p,
+    ),
+    [copied, setCopied] = useState(false);
+  const barcodeSvgRef = useRef<SVGSVGElement>(null);
+  const [salesList, setSalesList] = useState<Receipt[]>([]);
+  const [purchaseList, setPurchaseList] = useState<PurchaseEntry[]>([]);
+  const [purchaseCode, setPurchaseCode] = useState("000001");
+  const [purchaseQty, setPurchaseQty] = useState("10");
+  const [purchaseSupplier, setPurchaseSupplier] = useState("Pondy Wholesale");
+  const [storeName, setStoreName] = useState(
+    () => localStorage.storeName || "Pondy Bazaar",
+  );
+  const [storeGstin, setStoreGstin] = useState(
+    () => localStorage.storeGstin || "34AABCP1234F1Z5",
+  );
   const [mode, select] = useState("Cash"),
-    [cash, tender] = useState("500.00"),
+    [cash, tender] = useState(""),
     [receipt, view] = useState<Receipt>();
   const [note, tell] = useState(""),
     [error, warn] = useState("");
@@ -250,9 +292,12 @@ function App() {
     !!lines.length &&
     received >= t.total;
 
-  const [found, setFound] = useState<Product[]>([]),
+  const [found, setFound] = useState<(Product & { stock?: number })[]>([]),
     [offset, page] = useState(0);
-  const term = modal === "Price Check" ? value : query;
+  const term =
+    modal === "Price Check" || modal === "Products" || modal === "Inventory"
+      ? value
+      : query;
   const results =
     !term && ["Recent", "Quick Sell"].includes(group)
       ? service.search("", group, recent)
@@ -260,7 +305,14 @@ function App() {
   useEffect(() => {
     let active = true;
     setFound([]);
-    if (!term && !group && modal !== "Price Check") return;
+    if (
+      !term &&
+      !group &&
+      modal !== "Price Check" &&
+      modal !== "Products" &&
+      modal !== "Inventory"
+    )
+      return;
     const timer = setTimeout(
       () =>
         lookup(term, modal ? "" : group, offset)
@@ -313,6 +365,19 @@ function App() {
       .catch(() => warn("Catalog offline · rescan"))
       .finally(() => count((n) => n - 1));
   }
+  // A complete EAN scan can be submitted even when the mobile app omits Enter.
+  useEffect(() => {
+    if (modal || pending || !/^[0-9]{13}$/.test(query)) return;
+    const sum = [...query.slice(0, 12)].reduce(
+      (n, digit, i) => n + Number(digit) * (i % 2 ? 3 : 1),
+      0,
+    );
+    if ((10 - (sum % 10)) % 10 !== Number(query[12])) return;
+    const timer = window.setTimeout(() => {
+      if (scan.current?.value === query) commitCode(query);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query, modal, pending]);
   const request = useRef({ body: "", key: "" });
 
   function reset(g = "") {
@@ -359,6 +424,10 @@ function App() {
       show("Weight");
     } else update(p, q + 1);
   }
+  function payment(method: string) {
+    select(method);
+    if (method === "Cash") requestAnimationFrame(() => paid.current?.select());
+  }
   async function finish() {
     if (!valid) return;
     const body = JSON.stringify({ bill, mode, received });
@@ -384,15 +453,22 @@ function App() {
   function act(a: string) {
     if (pending || (waiting && a !== "Undo")) return;
     page(0);
-    if (a === "Recent Bills") {
+    if (
+      ["Recent Bills", "Sales", "Reports", "Customers", "Loyalty"].includes(a)
+    ) {
       service.receipts = [];
-      fetch("/api/sales")
-        .then((r) => r.json())
+      fetchSales()
         .then((rows) => {
           service.receipts = rows;
-          tell("Receipts loaded");
+          setSalesList(rows);
+          if (a === "Recent Bills") tell("Receipts loaded");
         })
         .catch(() => warn("Receipts unavailable"));
+    }
+    if (a === "Purchases") {
+      fetchPurchases()
+        .then(setPurchaseList)
+        .catch(() => warn("Purchases unavailable"));
     }
     warn("");
     enter("");
@@ -438,12 +514,48 @@ function App() {
         }
         enter(money(t.discount));
         break;
+      case "Products":
+        setCopied(false);
+        break;
+      case "Inventory":
+        break;
     }
     show(a);
   }
   useLayoutEffect(() => {
     function key(e: KeyboardEvent) {
-      if (modal) return;
+      if (modal || pending) return;
+      const target = e.target as HTMLElement;
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        ["c", "u", "d"].includes(e.key.toLowerCase())
+      ) {
+        e.preventDefault();
+        if (!e.repeat)
+          payment(
+            ({ c: "Cash", u: "UPI", d: "Card" } as Record<string, string>)[
+              e.key.toLowerCase()
+            ],
+          );
+        return;
+      }
+      const editing = target.closest(
+        'input,textarea,select,[contenteditable="true"]',
+      );
+      if (
+        !editing &&
+        /^[0-9]$/.test(e.key) &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey
+      ) {
+        e.preventDefault();
+        flushSync(() => search((previous) => previous + e.key));
+        scan.current?.focus();
+        return;
+      }
       const n =
         e.ctrlKey && e.key === "Enter"
           ? 8
@@ -474,6 +586,52 @@ function App() {
     if (modal === "Add by Code") {
       commitCode(value, true);
     }
+  }
+  function openBarcode(p?: Product) {
+    if (p) {
+      setBarcodeProduct(p);
+      setBarcodeCode(p.code);
+    }
+    setCopied(false);
+    enter("");
+    warn("");
+    show("Products");
+  }
+  function downloadBarcode(kind: "svg" | "png") {
+    const svg = barcodeSvgRef.current;
+    if (!svg) return;
+    const xml = new XMLSerializer().serializeToString(svg);
+    const filename = `barcode-${barcodeCode.trim() || "label"}.${kind}`;
+    if (kind === "svg") {
+      const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const img = new Image();
+    const svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = (svg.viewBox.baseVal.width || 240) * 2;
+      canvas.height = (svg.viewBox.baseVal.height || 80) * 2;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const a = document.createElement("a");
+        a.href = canvas.toDataURL("image/png");
+        a.download = filename;
+        a.click();
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
   }
   const tiles = !!(group || query);
   return (
@@ -548,7 +706,9 @@ function App() {
                     <small>
                       {p.unit} · ₹{money(p.price)}
                     </small>
-                    <small>{p.code}</small>
+                    <small>
+                      {p.code} · GST {p.tax}%
+                    </small>
                   </button>
                 ))
               : "No matching products"
@@ -618,6 +778,7 @@ function App() {
         <div className="overflow-auto">
           {lines.map(({ p, q }, i) => {
             const Icon = icons[p.category];
+            const lt = t.lineTaxes[p.code];
             return (
               <div
                 id={p.code}
@@ -628,7 +789,11 @@ function App() {
                 <label>
                   <Icon />
                   <span>
-                    {p.name} <small>{p.unit}</small>
+                    {p.name}{" "}
+                    <small>
+                      {p.unit} · GST {p.tax}%
+                      {lt ? ` · ₹${money(lt.gst)}` : ""}
+                    </small>
                   </span>
                 </label>
                 <span>{money(p.mrp)}</span>
@@ -659,7 +824,9 @@ function App() {
 
       <article className="pay">
         <Summary bill={bill} />
-        <h3>Payment Mode</h3>
+        <h3 title="Alt+C Cash · Alt+U UPI · Alt+D Card · Ctrl+Enter Pay">
+          Payment Mode
+        </h3>
         <div className="flex gap-2">
           {["Cash", "UPI", "Card"].map((a, i) => {
             const Icon = [I.Banknote, I.QrCode, I.CreditCard][i];
@@ -667,7 +834,10 @@ function App() {
               <button
                 key={a}
                 className={"box flex-1 " + (a === mode ? "active" : "")}
-                onClick={() => select(a)}
+                title={
+                  ["Alt+C · Cash received", "Alt+U · UPI", "Alt+D · Card"][i]
+                }
+                onClick={() => payment(a)}
               >
                 <Icon />
                 {a}
@@ -675,6 +845,9 @@ function App() {
             );
           })}
         </div>
+        <small className="payment-keys">
+          Alt+C Cash · Alt+U UPI · Alt+D Card · Ctrl+Enter Pay
+        </small>
         {cashMode ? (
           <>
             <label>
@@ -736,7 +909,7 @@ function App() {
           onCancel={() => reset()}
         >
           <h2>
-            {modal}
+            {modal === "Products" ? "Products & Barcode" : modal}
             <button className="ml-auto" onClick={() => reset()}>
               <I.X />
             </button>
@@ -869,11 +1042,604 @@ function App() {
           )}
           {error}
           {modal === "Price Check" &&
-            found.map((p) => (
-              <p key={p.code}>
-                {p.code} · {p.name} ({p.unit}) · ₹{money(p.price)}
-              </p>
-            ))}
+            found.map((p) => {
+              const g = productGst(p);
+              return (
+                <div key={p.code} className="price-check-item">
+                  <p>
+                    <b>
+                      {p.code} · {p.name} ({p.unit}) · ₹{money(p.price)}
+                    </b>
+                    <br />
+                    <small>
+                      Taxable ₹{money(g.taxable)} + GST {p.tax}% ₹{money(g.gst)}{" "}
+                      (CGST ₹{money(g.cgst)} + SGST ₹{money(g.sgst)})
+                    </small>
+                  </p>
+                  <button className="box" onClick={() => openBarcode(p)}>
+                    <I.Barcode /> Barcode
+                  </button>
+                </div>
+              );
+            })}
+          {modal === "Inventory" && (
+            <div className="inventory-modal">
+              <form onSubmit={(e) => e.preventDefault()}>
+                <input
+                  placeholder="Search inventory by name or barcode..."
+                  value={value}
+                  onChange={(e) => {
+                    enter(e.target.value);
+                    warn("");
+                  }}
+                />
+                {value && (
+                  <button type="button" onClick={() => enter("")}>
+                    <I.X />
+                  </button>
+                )}
+              </form>
+              <div className="inventory-list">
+                {found.length ? (
+                  found.map((p) => {
+                    const st = p.stock ?? 0;
+                    const step = p.loose ? 5000 : 10;
+                    return (
+                      <div key={p.code} className="inventory-row">
+                        <div>
+                          <b>
+                            {p.name} <small>({p.unit})</small>
+                          </b>
+                          <small>
+                            {p.code} · ₹{money(p.price)} · GST {p.tax}%
+                          </small>
+                        </div>
+                        <span
+                          className={
+                            st <= 0
+                              ? "stock-bad"
+                              : st <= (p.loose ? 5000 : 10)
+                                ? "stock-low"
+                                : "good"
+                          }
+                        >
+                          {p.loose ? `${st / 1000} kg` : `${st} pcs`}
+                        </span>
+                        <div className="inventory-actions">
+                          <button
+                            type="button"
+                            className="box"
+                            title="Add stock"
+                            onClick={async () => {
+                              try {
+                                const updated = await updateStock(
+                                  p.code,
+                                  st + step,
+                                );
+                                setFound((prev) =>
+                                  prev.map((x) =>
+                                    x.code === p.code ? updated : x,
+                                  ),
+                                );
+                                tell(`Stock updated: ${p.name}`);
+                              } catch {
+                                warn("Failed to update stock");
+                              }
+                            }}
+                          >
+                            +{p.loose ? "5 kg" : "10"}
+                          </button>
+                          <button
+                            type="button"
+                            className="box"
+                            onClick={() => openBarcode(p)}
+                          >
+                            <I.Barcode />
+                          </button>
+                          <button
+                            type="button"
+                            className="box"
+                            onClick={() => add(p)}
+                          >
+                            <I.Plus />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p>No matching products</p>
+                )}
+              </div>
+            </div>
+          )}
+          {modal === "Purchases" && (
+            <div className="module-modal">
+              <form
+                className="purchase-form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const qty = Number(purchaseQty);
+                  if (!Number.isInteger(qty) || qty <= 0)
+                    return warn("Enter positive integer quantity");
+                  try {
+                    const { entry } = await createPurchase(
+                      purchaseCode.trim(),
+                      qty,
+                      purchaseSupplier,
+                    );
+                    setPurchaseList((prev) => [entry, ...prev]);
+                    tell(`Purchased +${qty} of ${entry.name}`);
+                    warn("");
+                  } catch (err) {
+                    warn(
+                      err instanceof Error ? err.message : "Purchase failed",
+                    );
+                  }
+                }}
+              >
+                <input
+                  placeholder="Product code (e.g. 000001)"
+                  value={purchaseCode}
+                  onChange={(e) => setPurchaseCode(e.target.value)}
+                />
+                <input
+                  placeholder="Qty / grams"
+                  value={purchaseQty}
+                  onChange={(e) => setPurchaseQty(e.target.value)}
+                />
+                <input
+                  placeholder="Supplier"
+                  value={purchaseSupplier}
+                  onChange={(e) => setPurchaseSupplier(e.target.value)}
+                />
+                <button>Record</button>
+              </form>
+              <div className="inventory-list">
+                {purchaseList.length ? (
+                  purchaseList.map((pr) => (
+                    <div key={pr.id} className="inventory-row">
+                      <div>
+                        <b>
+                          #{pr.id} · {pr.name} ({pr.code})
+                        </b>
+                        <small>
+                          {pr.supplier} · {pr.date}
+                        </small>
+                      </div>
+                      <span className="good">+{pr.qty}</span>
+                    </div>
+                  ))
+                ) : (
+                  <p>No purchases recorded in this session yet.</p>
+                )}
+              </div>
+            </div>
+          )}
+          {modal === "Sales" && (
+            <div className="module-modal">
+              {(() => {
+                const totalRev = salesList.reduce(
+                  (s, r) => s + quote(r.bill).total,
+                  0,
+                );
+                const byMode = salesList.reduce(
+                  (acc, r) => {
+                    acc[r.mode] = (acc[r.mode] || 0) + quote(r.bill).total;
+                    return acc;
+                  },
+                  {} as Record<string, number>,
+                );
+                return (
+                  <>
+                    <div className="module-stats">
+                      <div className="stat-card">
+                        <small>Bills</small>
+                        <b>{salesList.length}</b>
+                      </div>
+                      <div className="stat-card">
+                        <small>Revenue</small>
+                        <b>₹{money(totalRev)}</b>
+                      </div>
+                      {["Cash", "UPI", "Card"].map((m) => (
+                        <div key={m} className="stat-card">
+                          <small>{m}</small>
+                          <b>₹{money(byMode[m] || 0)}</b>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="inventory-list">
+                      {salesList.length ? (
+                        salesList.map((r) => (
+                          <button
+                            key={r.id}
+                            className="inventory-row text-left"
+                            onClick={() => {
+                              view(r);
+                              show("Receipt");
+                            }}
+                          >
+                            <div>
+                              <b>
+                                Bill #{r.id} · {r.bill.customer}
+                              </b>
+                              <small>
+                                {r.date} · {r.mode} · {r.bill.lines.length} items
+                              </small>
+                            </div>
+                            <span className="good">
+                              ₹{money(quote(r.bill).total)}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <p>No sales recorded yet.</p>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+          {modal === "Reports" && (
+            <div className="module-modal">
+              {(() => {
+                const quotes = salesList.map((r) => quote(r.bill));
+                const totalRev = quotes.reduce((s, q) => s + q.total, 0);
+                const totalTaxable = quotes.reduce((s, q) => s + q.taxable, 0);
+                const totalGst = quotes.reduce((s, q) => s + q.gst, 0);
+                const slabs: Record<number, number> = {};
+                for (const q of quotes) {
+                  for (const [rate, amt] of Object.entries(q.taxes)) {
+                    slabs[Number(rate)] = (slabs[Number(rate)] || 0) + amt;
+                  }
+                }
+                return (
+                  <>
+                    <div className="module-stats">
+                      <div className="stat-card">
+                        <small>Gross Sales</small>
+                        <b>₹{money(totalRev)}</b>
+                      </div>
+                      <div className="stat-card">
+                        <small>Taxable</small>
+                        <b>₹{money(totalTaxable)}</b>
+                      </div>
+                      <div className="stat-card">
+                        <small>CGST + SGST</small>
+                        <b>₹{money(totalGst)}</b>
+                      </div>
+                    </div>
+                    <div className="inventory-list">
+                      {Object.entries(slabs).length ? (
+                        Object.entries(slabs).map(([rate, amt]) => (
+                          <div key={rate} className="inventory-row">
+                            <div>
+                              <b>GST Slab {rate}%</b>
+                              <small>
+                                CGST ₹{money(Math.floor(amt / 2))} · SGST ₹
+                                {money(amt - Math.floor(amt / 2))}
+                              </small>
+                            </div>
+                            <span className="good">₹{money(amt)}</span>
+                          </div>
+                        ))
+                      ) : (
+                        <p>No GST data yet.</p>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+          {modal === "Customers" && (
+            <div className="module-modal">
+              <div className="inventory-list">
+                {["Walk-in", "Demo member"].map((name) => {
+                  const custSales = salesList.filter(
+                    (r) => r.bill.customer === name,
+                  );
+                  const spend = custSales.reduce(
+                    (s, r) => s + quote(r.bill).total,
+                    0,
+                  );
+                  return (
+                    <div key={name} className="inventory-row">
+                      <div>
+                        <b>
+                          {name} {bill.customer === name ? "· Active" : ""}
+                        </b>
+                        <small>
+                          {custSales.length} bills · Total spend ₹{money(spend)}
+                        </small>
+                      </div>
+                      <button
+                        type="button"
+                        className={
+                          "box " + (bill.customer === name ? "active" : "")
+                        }
+                        onClick={() => change({ ...bill, customer: name })}
+                      >
+                        {bill.customer === name ? "Selected" : "Select"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {modal === "Loyalty" && (
+            <div className="module-modal">
+              {(() => {
+                const memberSpend = salesList
+                  .filter((r) => r.bill.customer === "Demo member")
+                  .reduce((s, r) => s + quote(r.bill).total, 0);
+                const points = Math.floor(memberSpend / 10000);
+                const tier =
+                  points >= 50 ? "Gold" : points >= 10 ? "Silver" : "Bronze";
+                const redeemValue = Math.min(points * 100, Math.max(0, t.gross - 100));
+                return (
+                  <>
+                    <div className="module-stats">
+                      <div className="stat-card">
+                        <small>Demo Member Tier</small>
+                        <b>{tier}</b>
+                      </div>
+                      <div className="stat-card">
+                        <small>Points (1 / ₹100)</small>
+                        <b>{points} pts</b>
+                      </div>
+                      <div className="stat-card">
+                        <small>Member Spend</small>
+                        <b>₹{money(memberSpend)}</b>
+                      </div>
+                    </div>
+                    <p>
+                      Demo member earns 1 loyalty point per ₹100 spent (1 pt = ₹1
+                      discount).
+                    </p>
+                    <button
+                      type="button"
+                      className="box active"
+                      disabled={!lines.length || redeemValue <= 0}
+                      onClick={() => {
+                        change({
+                          ...bill,
+                          customer: "Demo member",
+                          discount: redeemValue,
+                        });
+                        tell(`Applied ₹${money(redeemValue)} loyalty discount`);
+                      }}
+                    >
+                      Apply Loyalty Discount (₹{money(redeemValue)})
+                    </button>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+          {modal === "Settings" && (
+            <div className="module-modal">
+              <label className="setting-field">
+                Store Name
+                <input
+                  className="box"
+                  value={storeName}
+                  onChange={(e) => {
+                    setStoreName(e.target.value);
+                    localStorage.storeName = e.target.value;
+                  }}
+                />
+              </label>
+              <label className="setting-field">
+                Store GSTIN
+                <input
+                  className="box"
+                  value={storeGstin}
+                  onChange={(e) => {
+                    setStoreGstin(e.target.value);
+                    localStorage.storeGstin = e.target.value;
+                  }}
+                />
+              </label>
+              <div className="barcode-formats">
+                <button
+                  type="button"
+                  className="box"
+                  onClick={() => {
+                    localStorage.theme = dark ? "light" : "dark";
+                    setDark(!dark);
+                  }}
+                >
+                  Theme: {dark ? "Dark" : "Light"}
+                </button>
+                <button
+                  type="button"
+                  className="box"
+                  onClick={() => {
+                    setStoreName("Pondy Bazaar");
+                    setStoreGstin("34AABCP1234F1Z5");
+                    localStorage.storeName = "Pondy Bazaar";
+                    localStorage.storeGstin = "34AABCP1234F1Z5";
+                  }}
+                >
+                  Reset Defaults
+                </button>
+              </div>
+            </div>
+          )}
+          {modal === "Products" && (
+            <div className="barcode-modal">
+              <form onSubmit={(e) => e.preventDefault()}>
+                <input
+                  placeholder="Search product by name or code..."
+                  value={value}
+                  onChange={(e) => {
+                    enter(e.target.value);
+                    warn("");
+                  }}
+                />
+                {value && (
+                  <button type="button" onClick={() => enter("")}>
+                    <I.X />
+                  </button>
+                )}
+              </form>
+              {found.length > 0 && (
+                <div className="barcode-picks">
+                  {found.slice(0, 8).map((p) => (
+                    <button
+                      key={p.code}
+                      type="button"
+                      className={
+                        "box " +
+                        (barcodeProduct?.code === p.code ? "active" : "")
+                      }
+                      onClick={() => {
+                        setBarcodeProduct(p);
+                        setBarcodeCode(p.code);
+                        setCopied(false);
+                      }}
+                    >
+                      {p.name} ({p.code})
+                    </button>
+                  ))}
+                </div>
+              )}
+              {barcodeProduct && (
+                <div className="barcode-gst-info">
+                  {(() => {
+                    const g = productGst(barcodeProduct);
+                    return (
+                      <>
+                        <strong>
+                          {barcodeProduct.name} ({barcodeProduct.unit})
+                        </strong>
+                        <span>
+                          Price ₹{money(barcodeProduct.price)} · MRP ₹
+                          {money(barcodeProduct.mrp)} · Taxable ₹
+                          {money(g.taxable)} + GST {g.rate}% ₹{money(g.gst)}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+              <div className="barcode-controls">
+                <input
+                  className="box"
+                  value={barcodeCode}
+                  placeholder="Barcode value"
+                  onChange={(e) => {
+                    setBarcodeCode(e.target.value);
+                    setCopied(false);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="box"
+                  onClick={() => {
+                    setBarcodeCode(generateEan13(barcodeProduct?.code));
+                    setBarcodeFormat("EAN13");
+                    setCopied(false);
+                  }}
+                >
+                  <I.Sparkles /> Generate EAN-13
+                </button>
+              </div>
+              <div className="barcode-formats">
+                {(["auto", "CODE128", "EAN13"] as BarcodeFormat[]).map(
+                  (fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      className={
+                        "box " + (barcodeFormat === fmt ? "active" : "")
+                      }
+                      disabled={
+                        fmt === "EAN13" &&
+                        !/^[0-9]{12}$/.test(barcodeCode.trim()) &&
+                        !isValidEan13(barcodeCode.trim())
+                      }
+                      onClick={() => setBarcodeFormat(fmt)}
+                    >
+                      {fmt === "auto" ? "Auto" : fmt}
+                    </button>
+                  ),
+                )}
+              </div>
+              <div className="barcode-label">
+                <div className="barcode-label-head">
+                  <strong>Pondy Bazaar</strong>
+                  {barcodeProduct && (
+                    <span>
+                      ₹{money(barcodeProduct.price)}
+                      {barcodeProduct.mrp > barcodeProduct.price && (
+                        <small> MRP ₹{money(barcodeProduct.mrp)}</small>
+                      )}
+                    </span>
+                  )}
+                </div>
+                {barcodeProduct && (
+                  <div className="barcode-label-sub">
+                    <span>
+                      {barcodeProduct.name} ({barcodeProduct.unit})
+                    </span>
+                    <span>Incl. GST {barcodeProduct.tax}%</span>
+                  </div>
+                )}
+                <BarcodeSvg
+                  ref={barcodeSvgRef}
+                  code={barcodeCode}
+                  format={barcodeFormat}
+                  height={56}
+                />
+              </div>
+              <div className="barcode-actions">
+                <button
+                  type="button"
+                  className="box"
+                  onClick={() => downloadBarcode("svg")}
+                >
+                  <I.Download /> SVG
+                </button>
+                <button
+                  type="button"
+                  className="box"
+                  onClick={() => downloadBarcode("png")}
+                >
+                  <I.Image /> PNG
+                </button>
+                <button
+                  type="button"
+                  className="box"
+                  onClick={() => window.print()}
+                >
+                  <I.Printer /> Print
+                </button>
+                <button
+                  type="button"
+                  className="box"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(barcodeCode.trim());
+                    setCopied(true);
+                  }}
+                >
+                  <I.Copy /> {copied ? "Copied" : "Copy"}
+                </button>
+                {barcodeProduct && (
+                  <button
+                    type="button"
+                    className="box active"
+                    onClick={() => add(barcodeProduct)}
+                  >
+                    <I.Plus /> Add to Bill
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </dialog>
       )}
     </main>
